@@ -58,47 +58,20 @@ function moonUrl(lat, lon, timeZone, now = new Date()) {
     url: `https://aa.usno.navy.mil/api/rstt/oneday?date=${date}&coords=${lat.toFixed(3)},${lon.toFixed(3)}&tz=${offset}&dst=false&id=CIzw`,
   };
 }
-function verdict({ ovation, peakKp, nights, bestWindow }) {
-  if (!nights.length) {
-    return {
-      level: "daylight",
-      label: "No darkness in the near-term window",
-      detail: "The aurora signal may exist, but this location does not have a dark viewing period in the next 30 hours.",
-      confidence: "high",
-    };
-  }
-  const signal = finite(ovation);
-  const cloud = finite(bestWindow?.average_cloud_percent);
-  let level = "low";
-  let label = "Low viewing potential";
-  let detail = "The local NOAA OVATION signal is limited right now.";
-
-  if (signal != null && signal >= 10) {
-    level = cloud != null && cloud > 70 ? "cloudy" : "strong";
-    label = cloud != null && cloud > 70 ? "Strong aurora signal, poor sky" : "Strong short-term aurora signal";
-    detail = cloud != null && cloud > 70
-      ? "NOAA's aurora nowcast is elevated here, but the best nearby dark window is still cloud-heavy."
-      : "NOAA's short-term aurora nowcast is elevated near this location and a usable dark-sky window exists.";
-  } else if (signal != null && signal >= 5) {
-    level = "watch";
-    label = "Worth watching";
-    detail = "NOAA's local OVATION signal is elevated enough to monitor as conditions evolve.";
-  } else if (Number.isFinite(peakKp) && peakKp >= 6) {
-    level = "watch";
-    label = "Geomagnetic activity worth watching";
-    detail = "The broader Kp outlook is elevated, but the local OVATION signal is not yet strong here.";
-  }
-
-  if (cloud != null && cloud > 85 && level !== "low") {
-    level = "cloudy";
-    label = "Clouds are the limiting factor";
-  }
-  return {
-    level,
-    label,
-    detail,
-    confidence: signal != null && cloud != null ? "medium-high" : "medium",
-  };
+function verdict({ ovation, peakKp, nights, bestWindow, darknessKnown = true }) {
+  const bounded=(v,min,max)=>typeof v==="number"&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
+  const signal=bounded(ovation,0,100),kp=bounded(peakKp,0,9),cloud=bounded(bestWindow?.average_cloud_percent,0,100);
+  const result=(level,label,detail,confidence="medium")=>({level,label,detail,confidence});
+  if(!nights.length)return darknessKnown
+    ?result("daylight","No darkness in the near-term window","The forecast has no dark viewing period in the next 30 hours.","high")
+    :result("unavailable","Local darkness unavailable","The local forecast is missing or expired. Check NOAA and local weather before making plans.","low");
+  if(signal===null&&kp===null)return result("unavailable","Aurora signal unavailable","No usable NOAA signal or Kp outlook is available.","low");
+  const elevated=(signal!==null&&signal>=5)||(kp!==null&&kp>=6);
+  if(!elevated)return result("low","Low viewing potential","Available space-weather signals are limited; a clearer dark-weather window alone is not an aurora forecast.");
+  if(cloud===null)return result("watch","Aurora activity worth monitoring; sky unknown","The NOAA signal or outlook is elevated, but a usable local dark-weather window has not been established.","low");
+  if(cloud>=85)return result("cloudy","Clouds are the limiting factor","The best nearby dark-weather window is cloud-heavy. Do not assume the aurora will be visible.");
+  if(signal!==null&&signal>=10)return result("strong","Strong short-term aurora signal","NOAA's nowcast is elevated. A separate dark-weather window is shown below; the signal may change before it starts.");
+  return result("watch","Aurora activity worth monitoring","Monitor NOAA's short-term signal and local weather. The dark-weather window is not a predicted aurora viewing time.");
 }
 function reasons({ signal, peakKp, bestWindow, moon }) {
   const out = [];
@@ -192,6 +165,7 @@ module.exports = async function handler(req, res) {
     peakKp: forecast.peak_24h,
     nights,
     bestWindow,
+    darknessKnown: skyFresh && nights.length>0 || (skyFresh && Array.isArray(nws.value?.hourly?.properties?.periods) && nws.value.hourly.properties.periods.filter(p=>{const dt=Date.parse(p?.startTime);return Number.isFinite(dt)&&dt>=Date.now()&&dt<=Date.now()+30*3600000&&typeof p.isDaytime==="boolean";}).length>=29),
   });
   const retrievedAt = new Date().toISOString();
 
