@@ -30,5 +30,5 @@ test('national entry answers the local tonight decision and offers a crawlable s
   assert.match(html,/not a promise that an aurora will occur at that hour/);
   assert.ok(html.indexOf('href="#state-aurora-heading"')<html.indexOf('id="state-aurora-heading"'));
   assert.match(html,/<noscript>[\s\S]*?https:\/\/www\.spaceweather\.gov\/communities\/aurora-dashboard-experimental/);
-  assert.match(html,/<title>Northern Lights Forecast Tonight by City or ZIP \| Chris Izworski<\/title>/);
+  assert.match(html,/<title>Northern Lights Tonight Near Me: Local Aurora Forecast<\/title>/);
 });

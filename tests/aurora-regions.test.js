@@ -32,3 +32,17 @@ test("national aurora module exposes only bounded decision helpers to tests", ()
     assert.equal(typeof T[key], "function", key);
   }
 });
+
+test("missing weather is not daylight or a confirmed viewing window",()=>{
+  assert.equal(T.verdict({ovation:30,peakKp:7,nights:[],bestWindow:null,darknessKnown:false}).level,"unavailable");
+  assert.equal(T.verdict({ovation:30,peakKp:7,nights:[{}],bestWindow:null}).level,"watch");
+  assert.equal(T.verdict({ovation:null,peakKp:null,nights:[{}],bestWindow:{average_cloud_percent:0}}).level,"unavailable");
+  assert.equal(T.verdict({ovation:30,peakKp:7,nights:[{}],bestWindow:{average_cloud_percent:100}}).level,"cloudy");
+  assert.equal(T.verdict({ovation:0,peakKp:2,nights:[{}],bestWindow:{average_cloud_percent:0}}).level,"low");
+  assert.match(T.verdict({ovation:30,peakKp:7,nights:[{}],bestWindow:{average_cloud_percent:0}}).detail,/signal may change/);
+});
+test("national first screen offers regional links without automatic location access",()=>{
+  assert.match(html,/Northern Lights Tonight Near Me/);
+  assert.match(html,/aria-label="Quick state forecasts"/);
+  assert.match(html,/function expireResult/);
+});
