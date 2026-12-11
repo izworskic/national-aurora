@@ -520,25 +520,36 @@ document.addEventListener("DOMContentLoaded",function(){
  }
  function expireResult(){if(activePacket&&!auroraPacketCurrent(activePacket)){resetResult();document.querySelector(".status").textContent="Forecast expired. Check tonight again to refresh the local answer.";}}
  setInterval(expireResult,60000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)expireResult();});
+ // A national reading older than 20 minutes is withdrawn, never left on screen as current.
+ const NATIONAL_MAX_AGE_MS=20*60000;
+ let nationalAt=0;
+ function nationalUnavailable(){
+  nationalAt=0;
+  for(const id of ["nat-kp-now","nat-kp-24","nat-kp-72"])document.getElementById(id).textContent="Unavailable";
+  document.getElementById("national-headline").textContent="NOAA's geomagnetic reading is unavailable right now.";
+  document.getElementById("national-note").innerHTML='Use the <a href="https://www.swpc.noaa.gov/products/planetary-k-index">NOAA Kp page</a> and the map below, then check your city or ZIP above.';
+ }
+ function expireNational(now=Date.now()){if(nationalAt&&now-nationalAt>NATIONAL_MAX_AGE_MS)nationalUnavailable();}
  async function loadNational(){
   const headline=document.getElementById("national-headline"),note=document.getElementById("national-note");
   const fmtKp=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=9?String(Math.round(v*100)/100):"Unavailable";
   try{
    const r=await fetch("/api/national-aurora?scope=national"),d=await r.json();
    const stamp=Date.parse(d?.retrieved_at||"");
-   if(!r.ok||!Number.isFinite(stamp)||Date.now()-stamp>20*60000)throw new Error("stale");
+   if(!r.ok||!Number.isFinite(stamp)||Date.now()-stamp>NATIONAL_MAX_AGE_MS)throw new Error("stale");
    const g=d.geomagnetic||{};
    document.getElementById("nat-kp-now").textContent=fmtKp(g.current_kp);
    document.getElementById("nat-kp-24").textContent=fmtKp(g.peak_24h_kp);
    document.getElementById("nat-kp-72").textContent=fmtKp(g.peak_72h_kp);
    headline.textContent=g.headline||"NOAA's forecast is incomplete right now.";
    if(g.current_observed_at)note.textContent="Current Kp observed "+N.fmtDate(g.current_observed_at)+". Kp is country-wide context, not a local forecast. Clouds and darkness where you are decide the night, so check your city or ZIP above.";
+   nationalAt=stamp;
   }catch(_){
-   headline.textContent="NOAA's geomagnetic reading is unavailable right now.";
-   note.innerHTML='Use the <a href="https://www.swpc.noaa.gov/products/planetary-k-index">NOAA Kp page</a> and the map below, then check your city or ZIP above.';
+   nationalUnavailable();
   }
  }
- loadNational();setInterval(loadNational,10*60*1000);
+ loadNational();setInterval(loadNational,10*60*1000);setInterval(expireNational,60000);
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)expireNational();});
  refreshOval();setInterval(refreshOval,5*60*1000);
  N.bind(form,run);const q=new URLSearchParams(location.search).get("q");if(q){form.querySelector("input").value=q;form.requestSubmit();}
 });

@@ -88,3 +88,51 @@ test("national scope needs no coordinates", async () => {
     global.fetch = realFetch;
   }
 });
+
+function nationalHarness() {
+  const vm = require("node:vm");
+  const start = html.indexOf("// A national reading older than 20 minutes");
+  const end = html.indexOf(" loadNational();setInterval(loadNational");
+  assert.ok(start > 0 && end > start);
+  const els = {};
+  const el = (id) => (els[id] ||= { id, textContent: "", innerHTML: "" });
+  let clock = now;
+  let respond = null;
+  const ctx = {
+    document: { getElementById: el },
+    N: { fmtDate: (v) => v },
+    fetch: async () => respond(),
+    Date: class extends Date { static now() { return clock; } },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(html.slice(start, end) + "\nthis.loadNational=loadNational;this.expireNational=expireNational;", ctx);
+  return {
+    els, ctx,
+    setClock: (t) => { clock = t; },
+    ok: (kp) => { respond = async () => ({ ok: true, json: async () => ({ retrieved_at: new Date(clock).toISOString(), geomagnetic: { current_kp: kp, peak_24h_kp: kp, peak_72h_kp: kp, headline: "h" } }) }); },
+    fail: () => { respond = async () => { throw new Error("network"); }; },
+  };
+}
+
+test("a failed refresh withdraws the previous national Kp readings", async () => {
+  const h = nationalHarness();
+  h.ok(6.33);
+  await h.ctx.loadNational();
+  assert.equal(h.els["nat-kp-now"].textContent, "6.33");
+  h.fail();
+  await h.ctx.loadNational();
+  for (const id of ["nat-kp-now", "nat-kp-24", "nat-kp-72"]) assert.equal(h.els[id].textContent, "Unavailable");
+  assert.match(h.els["national-headline"].textContent, /unavailable/);
+});
+
+test("national Kp readings expire after 20 minutes without a fresh refresh", async () => {
+  const h = nationalHarness();
+  h.ok(5);
+  await h.ctx.loadNational();
+  h.setClock(now + 19 * 60000);
+  h.ctx.expireNational();
+  assert.equal(h.els["nat-kp-24"].textContent, "5");
+  h.setClock(now + 21 * 60000);
+  h.ctx.expireNational();
+  assert.equal(h.els["nat-kp-24"].textContent, "Unavailable");
+});
