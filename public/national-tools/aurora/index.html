@@ -398,24 +398,35 @@ body[data-editorial-tool-ui] :focus-visible{outline:3px solid var(--editorial-gr
 <form id="loc" class="locator"><input aria-label="U.S. city or ZIP" placeholder="City or ZIP" required><button class="btn" type="submit">Check tonight</button><button type="button" class="secondary-btn geo-btn" data-use-location>Use my location</button></form><p class="near-me-note">Search any U.S. city or ZIP, or use your device location. For regional forecasts and viewing places, <a href="#state-aurora-heading">browse the state northern lights guides</a>.</p><nav aria-label="Quick state forecasts" style="display:flex;flex-wrap:wrap;gap:8px 16px;margin:12px 0"><a href="/national-tools/aurora/montana/">Montana</a><a href="/national-tools/aurora/alaska/">Alaska</a><a href="/national-tools/aurora/minnesota/">Minnesota</a><a href="/national-tools/aurora/north-dakota/">North Dakota</a><a href="/national-tools/aurora/maine/">Maine</a><a href="/northern-lights-michigan/">Michigan</a></nav><noscript><p>Local calculations require JavaScript. For current and next-night national visibility guidance, use the <a href="https://www.spaceweather.gov/communities/aurora-dashboard-experimental">NOAA aurora dashboard</a> and check your <a href="https://www.weather.gov/">local National Weather Service forecast</a> separately.</p></noscript>
 <p class="location-privacy">Optional. Your browser shares a location rounded to about 0.001° only after you tap. It is used to load nearby conditions and is not included in analytics.</p><div class="status" aria-live="polite"></div>
 
-<div id="result" class="result" hidden>
-  <div class="result-head"><span id="level" class="pill"></span><span id="confidence" class="pill"></span></div>
-  <div id="answer" class="answer"></div><p id="detail"></p>
-  <aside id="state-guide" class="handoff" hidden><a></a><p></p></aside>
-  <div id="reasons" class="action-grid"></div>
+<div id="national-now" class="handoff national-now" aria-live="polite">
+  <div class="tool-kicker">Right now across the U.S. · NOAA</div>
+  <strong id="national-headline">Checking NOAA's latest geomagnetic reading.</strong>
+  <div class="metrics">
+    <div class="metric"><b id="nat-kp-now">…</b><span>current Kp, observed</span></div>
+    <div class="metric"><b id="nat-kp-24">…</b><span>peak Kp forecast, next 24 hours</span></div>
+    <div class="metric"><b id="nat-kp-72">…</b><span>peak Kp forecast, next 3 days</span></div>
+  </div>
+  <p class="small" id="national-note">Kp is country-wide context, not a local forecast. Clouds and darkness where you are decide the night, so check your city or ZIP above.</p>
+</div>
   <div class="aurora-oval-panel">
     <div class="aurora-oval-copy">
       <h2>Where to look for the northern lights</h2>
       <p>Find your region on the map. The green band shows where NOAA expects aurora overhead in the next 30 to 90 minutes. Red marks the strongest activity.</p>
       <div class="oval-local-signal">
         <span id="oval-local-place">Aurora overhead near you</span>
-        <strong id="oval-local-value">Reading unavailable</strong>
-        <p id="oval-local-note">Check the time on the map for the latest forecast.</p>
+        <strong id="oval-local-value">Enter a city or ZIP</strong>
+        <p id="oval-local-note">The map covers the whole country now. Your local reading appears after you check tonight.</p>
       </div>
       <a href="https://www.swpc.noaa.gov/products/aurora-30-minute-forecast" target="_blank" rel="noopener">View the full NOAA aurora map ↗</a>
     </div>
-    <div class="aurora-oval-image"><img id="national-oval-img" alt="NOAA northern hemisphere auroral oval forecast" loading="lazy"></div>
+    <div class="aurora-oval-image"><img id="national-oval-img" src="https://services.swpc.noaa.gov/images/aurora-forecast-northern-hemisphere.jpg" alt="NOAA northern hemisphere auroral oval forecast"></div>
   </div>
+
+<div id="result" class="result" hidden>
+  <div class="result-head"><span id="level" class="pill"></span><span id="confidence" class="pill"></span></div>
+  <div id="answer" class="answer"></div><p id="detail"></p>
+  <aside id="state-guide" class="handoff" hidden><a></a><p></p></aside>
+  <div id="reasons" class="action-grid"></div>
   <div class="decision-panel">
     <h2>Best weather window after dark</h2>
     <div class="metrics">
@@ -457,9 +468,15 @@ document.addEventListener("DOMContentLoaded",function(){
   return true;
  }
  let generation=0, activePacket=null;
+ function resetOvalLocal(){
+  document.getElementById("oval-local-place").textContent="Aurora overhead near you";
+  document.getElementById("oval-local-value").textContent="Enter a city or ZIP";
+  document.getElementById("oval-local-note").textContent="The map covers the whole country now. Your local reading appears after you check tonight.";
+ }
  function resetResult(){
   generation++;
   activePacket=null;
+  resetOvalLocal();
   document.getElementById("result").hidden=true;
   document.getElementById("mi").hidden=true;
   window.AuroraStateGuide?.reset();
@@ -503,6 +520,25 @@ document.addEventListener("DOMContentLoaded",function(){
  }
  function expireResult(){if(activePacket&&!auroraPacketCurrent(activePacket)){resetResult();document.querySelector(".status").textContent="Forecast expired. Check tonight again to refresh the local answer.";}}
  setInterval(expireResult,60000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)expireResult();});
+ async function loadNational(){
+  const headline=document.getElementById("national-headline"),note=document.getElementById("national-note");
+  const fmtKp=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=9?String(Math.round(v*100)/100):"Unavailable";
+  try{
+   const r=await fetch("/api/national-aurora?scope=national"),d=await r.json();
+   const stamp=Date.parse(d?.retrieved_at||"");
+   if(!r.ok||!Number.isFinite(stamp)||Date.now()-stamp>20*60000)throw new Error("stale");
+   const g=d.geomagnetic||{};
+   document.getElementById("nat-kp-now").textContent=fmtKp(g.current_kp);
+   document.getElementById("nat-kp-24").textContent=fmtKp(g.peak_24h_kp);
+   document.getElementById("nat-kp-72").textContent=fmtKp(g.peak_72h_kp);
+   headline.textContent=g.headline||"NOAA's forecast is incomplete right now.";
+   if(g.current_observed_at)note.textContent="Current Kp observed "+N.fmtDate(g.current_observed_at)+". Kp is country-wide context, not a local forecast. Clouds and darkness where you are decide the night, so check your city or ZIP above.";
+  }catch(_){
+   headline.textContent="NOAA's geomagnetic reading is unavailable right now.";
+   note.innerHTML='Use the <a href="https://www.swpc.noaa.gov/products/planetary-k-index">NOAA Kp page</a> and the map below, then check your city or ZIP above.';
+  }
+ }
+ loadNational();setInterval(loadNational,10*60*1000);
  refreshOval();setInterval(refreshOval,5*60*1000);
  N.bind(form,run);const q=new URLSearchParams(location.search).get("q");if(q){form.querySelector("input").value=q;form.requestSubmit();}
 });
