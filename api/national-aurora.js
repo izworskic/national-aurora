@@ -110,6 +110,35 @@ function ovationFresh(value, now = Date.now()) {
     sourceTimeFresh(value.forecast_time, MAX_OVATION_AGE_MS, now, 2 * 3600000));
 }
 
+// National context for visitors who have not chosen a location yet. Kp is
+// country-wide geomagnetic context only: no local verdict is derived from it.
+function stormScale(kp) {
+  if (typeof kp !== "number" || !Number.isFinite(kp) || kp < 5) return null;
+  return `G${Math.min(5, Math.floor(kp) - 4)}`;
+}
+function nationalHeadline(kp) {
+  if (typeof kp !== "number" || !Number.isFinite(kp)) return null;
+  if (kp >= 5) return `Geomagnetic storm level ${stormScale(kp)} is forecast.`;
+  if (kp >= 4) return "Geomagnetic activity is forecast to be active, below storm level.";
+  return "Geomagnetic activity is forecast to stay quiet to unsettled.";
+}
+function nationalSummary(kpForecastPayload, kpCurrentPayload, now = Date.now()) {
+  const forecast = kpForecastPayload ? parseKpForecast(kpForecastPayload, now) : { peak_24h: null, peak_24h_at: null, peak_72h: null, peak_72h_at: null };
+  const currentRaw = kpCurrentPayload ? parseCurrentKp(kpCurrentPayload) : null;
+  const current = sourceTimeFresh(currentRaw?.observed_at, MAX_KP_OBS_AGE_MS, now) ? currentRaw : null;
+  const peak = forecast.peak_72h ?? forecast.peak_24h;
+  return {
+    current_kp: current?.kp ?? null,
+    current_observed_at: current?.observed_at ?? null,
+    peak_24h_kp: forecast.peak_24h,
+    peak_24h_at: forecast.peak_24h_at,
+    peak_72h_kp: forecast.peak_72h ?? null,
+    peak_72h_at: forecast.peak_72h_at ?? null,
+    storm_scale_72h: stormScale(peak),
+    headline: nationalHeadline(peak),
+  };
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
@@ -118,6 +147,32 @@ module.exports = async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.setHeader("Allow", "GET, HEAD");
     return res.status(405).json({ error: "Method not allowed" });
+  }
+  if (req.query?.scope === "national") {
+    const [kpF, kpC] = await Promise.allSettled([json(SWPC.kpForecast), json(SWPC.kpCurrent)]);
+    const geomagnetic = nationalSummary(
+      kpF.status === "fulfilled" ? kpF.value : null,
+      kpC.status === "fulfilled" ? kpC.value : null,
+    );
+    return res.status(200).json({
+      retrieved_at: new Date().toISOString(),
+      scope: "national",
+      degraded: kpF.status === "rejected" || geomagnetic.current_kp == null,
+      geomagnetic,
+      notes: {
+        kp: "Kp describes broad geomagnetic activity across the country. It is context, not a local visibility forecast.",
+      },
+      sources: [
+        sourceMeta({
+          name: "NOAA Space Weather Prediction Center: Kp",
+          url: "https://www.swpc.noaa.gov/products/planetary-k-index",
+          updatedAt: geomagnetic.current_observed_at || geomagnetic.peak_24h_at || null,
+          staleAfterMinutes: 180,
+          available: kpF.status === "fulfilled" || kpC.status === "fulfilled",
+          status: "geomagnetic context",
+        }),
+      ],
+    });
   }
   const lat = finite(req.query?.lat, -90, 90), lon = finite(req.query?.lon, -180, 180);
   if (lat == null || lon == null) return res.status(400).json({ error: "Valid latitude and longitude are required" });
@@ -242,4 +297,4 @@ module.exports = async function handler(req, res) {
   });
 };
 
-module.exports._test = { moonUrl, nightCandidates, reasons, verdict, sourceTimeFresh, ovationFresh };
+module.exports._test = { moonUrl, nightCandidates, reasons, verdict, sourceTimeFresh, ovationFresh, nationalSummary, stormScale };
